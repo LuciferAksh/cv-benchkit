@@ -650,15 +650,11 @@ def kitti_to_coco(
                 msg = "KITTI 2D bounding box coordinates must be non-negative"
                 raise ValueError(msg)
 
-            if box_type == "DontCare":
-                category_id = name_to_id.get(box_type, 0)
-                iscrowd = 1
-            elif box_type not in name_to_id:
-                # Unknown category (not DontCare): skip
+            if box_type not in name_to_id:
+                # Skip categories not in category_names, including DontCare unless requested
                 continue
-            else:
-                category_id = name_to_id[box_type]
-                iscrowd = 0
+            category_id = name_to_id[box_type]
+            iscrowd = 1 if box_type == "DontCare" else 0
 
             # Convert xyxy to xywh
             left = bbox_left
@@ -675,7 +671,7 @@ def kitti_to_coco(
                 COCOAnnotation(
                     id=ann_id,
                     image_id=img_id,
-                    category_id=category_id if box_type in name_to_id else 0,
+                    category_id=category_id,
                     bbox=[left, top, width, height],
                     area=area,
                     iscrowd=iscrowd,

@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 
@@ -200,3 +201,91 @@ class TestSplitCLI:
         assert train["annotations"] == []
         assert val["images"] == []
         assert val["annotations"] == []
+
+    def test_split_preserves_unannotated_images(self, tmp_path: Path) -> None:
+        """Unannotated images must not be dropped by the split."""
+        data = copy.deepcopy(SPLIT_COCO)
+        data["images"].append(
+            {"id": 5, "file_name": "unannotated.jpg", "width": 640, "height": 480}
+        )
+        input_file = _write_coco_json(tmp_path, data)
+        output_dir = tmp_path / "output"
+        result = main(
+            [
+                "split",
+                str(input_file),
+                "--train-ratio",
+                "0.6",
+                "--output-dir",
+                str(output_dir),
+                "--seed",
+                "42",
+            ]
+        )
+        assert result == 0
+        train = _read_json(output_dir / "train.json")
+        val = _read_json(output_dir / "val.json")
+        train_ids = {img["id"] for img in train["images"]}
+        val_ids = {img["id"] for img in val["images"]}
+        assert len(train["images"]) + len(val["images"]) == len(data["images"]) == 5
+        assert train_ids.isdisjoint(val_ids)
+        assert train_ids | val_ids == {img["id"] for img in data["images"]}
+        assert 5 in train_ids | val_ids
+        _check_split_sums(output_dir / "train.json", output_dir / "val.json", 5, 5)
+
+    def test_split_same_seed_is_deterministic(self, tmp_path: Path) -> None:
+        """Identical inputs and seed produce identical splits."""
+        input_file = _write_coco_json(tmp_path, SPLIT_COCO)
+        outputs = []
+        for idx in range(2):
+            output_dir = tmp_path / f"out{idx}"
+            result = main(
+                [
+                    "split",
+                    str(input_file),
+                    "--train-ratio",
+                    "0.5",
+                    "--output-dir",
+                    str(output_dir),
+                    "--seed",
+                    "42",
+                ]
+            )
+            assert result == 0
+            outputs.append(
+                (
+                    _read_json(output_dir / "train.json"),
+                    _read_json(output_dir / "val.json"),
+                )
+            )
+        assert outputs[0] == outputs[1]
+
+    def test_split_deterministic_regardless_of_image_order(self, tmp_path: Path) -> None:
+        """Seeded split must not depend on input image/set ordering."""
+        reordered = copy.deepcopy(SPLIT_COCO)
+        reordered["images"] = list(reversed(reordered["images"]))
+        splits = []
+        for name, data in (("orig", SPLIT_COCO), ("reversed", reordered)):
+            input_file = tmp_path / f"{name}.json"
+            input_file.write_text(json.dumps(data), encoding="utf-8")
+            output_dir = tmp_path / f"out_{name}"
+            result = main(
+                [
+                    "split",
+                    str(input_file),
+                    "--train-ratio",
+                    "0.5",
+                    "--output-dir",
+                    str(output_dir),
+                    "--seed",
+                    "42",
+                ]
+            )
+            assert result == 0
+            splits.append(
+                (
+                    {img["id"] for img in _read_json(output_dir / "train.json")["images"]},
+                    {img["id"] for img in _read_json(output_dir / "val.json")["images"]},
+                )
+            )
+        assert splits[0] == splits[1]

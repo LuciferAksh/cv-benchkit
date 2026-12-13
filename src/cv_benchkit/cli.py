@@ -56,8 +56,10 @@ def _split_dataset(
 
     rng = random.Random(seed)
 
-    # Collect unique image IDs and shuffle them.
-    all_image_ids = list({ann.image_id for ann in coco.annotations})
+    # Collect unique image IDs deterministically from all images (including
+    # unannotated ones) and shuffle them. Sorting before shuffling ensures
+    # the seeded split does not depend on set iteration/hash order.
+    all_image_ids = sorted({img.id for img in coco.images})
     rng.shuffle(all_image_ids)
 
     # Determine split point.

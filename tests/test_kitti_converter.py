@@ -305,6 +305,25 @@ def test_kitti_to_coco_dontcare_skipped_when_not_in_category_names(
     assert coco.annotations[0].iscrowd == 0
 
 
+def test_kitti_to_coco_dontcare_placeholder_coords_skipped(
+    sample_kitti_labels: Path,
+) -> None:
+    """DontCare rows with placeholder (-1) coordinates are skipped when not requested."""
+    label_dir = sample_kitti_labels
+    (label_dir / "000001.txt").write_text(
+        "Car 0.0 0 0.0 100.0 50.0 200.0 150.0 1.5 1.8 4.2 0.0 0.0 10.0 0.0\n"
+        "DontCare -1 -1 -10.0 -1.0 -1.0 -1.0 -1.0 "
+        "-1.0 -1.0 -1.0 -1000.0 -1000.0 -1000.0 -10.0\n",
+        encoding="utf-8",
+    )
+
+    coco = kitti_to_coco(label_dir, image_sizes={"000001": (640, 480)}, category_names=["Car"])
+
+    assert len(coco.annotations) == 1
+    assert coco.annotations[0].category_id == 0
+    assert coco.annotations[0].iscrowd == 0
+
+
 def test_top_level_exports_include_both_kitti_converters() -> None:
     """Both kitti_to_coco and coco_to_kitti are exported at the package root."""
     import cv_benchkit

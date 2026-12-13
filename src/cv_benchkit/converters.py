@@ -646,13 +646,14 @@ def kitti_to_coco(
             bbox_right = float(parts[6])
             bbox_bottom = float(parts[7])
 
+            if box_type not in name_to_id:
+                # Skip categories not in category_names, including DontCare unless requested
+                continue
+
             if bbox_left < 0 or bbox_top < 0 or bbox_right < 0 or bbox_bottom < 0:
                 msg = "KITTI 2D bounding box coordinates must be non-negative"
                 raise ValueError(msg)
 
-            if box_type not in name_to_id:
-                # Skip categories not in category_names, including DontCare unless requested
-                continue
             category_id = name_to_id[box_type]
             iscrowd = 1 if box_type == "DontCare" else 0
 

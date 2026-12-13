@@ -6,6 +6,7 @@ Subcommands
 - ``cv-benchkit validate`` — validate a COCO JSON file
 - ``cv-benchkit stats`` — print summary statistics of a COCO JSON file
 - ``cv-benchkit lint`` — audit a COCO JSON file for dataset quality issues
+- ``cv-benchkit split`` — split a COCO dataset into train and validation JSON files
 """
 
 from __future__ import annotations
@@ -28,6 +29,69 @@ from cv_benchkit.converters import (
     voc_to_coco,
     yolo_to_coco,
 )
+
+
+def _split_dataset(
+    coco: COCODataset,
+    train_ratio: float,
+    seed: int,
+) -> tuple[COCODataset, COCODataset]:
+    """Split a COCO dataset into train and validation subsets.
+
+    Parameters
+    ----------
+    coco : COCODataset
+        The full COCO dataset.
+    train_ratio : float
+        Fraction of images to assign to the training set (0.0 < train_ratio < 1.0).
+    seed : int
+        Random seed for reproducible shuffling.
+
+    Returns
+    -------
+    tuple[COCODataset, COCODataset]
+        (train_dataset, val_dataset) with shared categories.
+    """
+    import random
+
+    rng = random.Random(seed)
+
+    # Collect unique image IDs deterministically from all images (including
+    # unannotated ones) and shuffle them. Sorting before shuffling ensures
+    # the seeded split does not depend on set iteration/hash order.
+    all_image_ids = sorted({img.id for img in coco.images})
+    rng.shuffle(all_image_ids)
+
+    # Determine split point.
+    n_total = len(all_image_ids)
+    n_train = int(n_total * train_ratio)
+    train_image_ids = set(all_image_ids[:n_train])
+    val_image_ids = set(all_image_ids[n_train:])
+
+    # Partition annotations by image membership.
+    train_annotations = [ann for ann in coco.annotations if ann.image_id in train_image_ids]
+    val_annotations = [ann for ann in coco.annotations if ann.image_id in val_image_ids]
+
+    # Copy categories to both slices.
+    train_categories = list(coco.categories)
+    val_categories = list(coco.categories)
+
+    # Build train and val datasets.
+    train_images = [img for img in coco.images if img.id in train_image_ids]
+    val_images = [img for img in coco.images if img.id in val_image_ids]
+
+    train_coco = COCODataset(
+        images=train_images,
+        annotations=train_annotations,
+        categories=train_categories,
+    )
+    val_coco = COCODataset(
+        images=val_images,
+        annotations=val_annotations,
+        categories=val_categories,
+    )
+
+    return train_coco, val_coco
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -144,6 +208,34 @@ def _build_parser() -> argparse.ArgumentParser:
         "--drop-empty-images",
         action="store_true",
         help="Remove images that have no remaining annotations.",
+    )
+
+    # ── split ────────────────────────────────────────────────────────────
+    split_p = sub.add_parser(
+        "split",
+        help="Split a COCO dataset into train and validation JSON files.",
+    )
+    split_p.add_argument(
+        "input_json",
+        help="Path to the input COCO JSON file.",
+    )
+    split_p.add_argument(
+        "--train-ratio",
+        type=float,
+        default=0.8,
+        help="Fraction of images for training (0.0 < train_ratio < 1.0). Default 0.8.",
+    )
+    split_p.add_argument(
+        "--output-dir",
+        type=str,
+        default=".",
+        help="Directory to write train.json and val.json. Default: current directory.",
+    )
+    split_p.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Random seed for reproducible shuffling. Default: 42.",
     )
     return parser
 
@@ -635,6 +727,58 @@ def _cmd_filter(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_split(args: argparse.Namespace) -> int:
+    """Handle the ``cv-benchkit split`` command."""
+    # Validate train_ratio bounds.
+    train_ratio = args.train_ratio
+    if not 0.0 < train_ratio < 1.0:
+        print(
+            f"Error: --train-ratio must be in (0.0, 1.0), got {train_ratio}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    input_path = Path(args.input_json)
+    output_dir = Path(args.output_dir)
+    seed = args.seed
+
+    if not input_path.exists():
+        print(f"Error: input file '{input_path}' not found.", file=sys.stderr)
+        return 1
+
+    if input_path.is_dir():
+        print(
+            f"Error: input path '{input_path}' is a directory, expected a JSON file.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        coco = validate_coco_file(input_path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: invalid COCO input: {exc}", file=sys.stderr)
+        return 1
+
+    # Ensure output directory exists.
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Split the dataset.
+    train_coco, val_coco = _split_dataset(coco, train_ratio, seed)
+
+    # Write output files.
+    train_path = output_dir / "train.json"
+    val_path = output_dir / "val.json"
+
+    train_path.write_text(json.dumps(train_coco.model_dump(), indent=2) + "\n", encoding="utf-8")
+    val_path.write_text(json.dumps(val_coco.model_dump(), indent=2) + "\n", encoding="utf-8")
+
+    print(f"Split complete: {input_path} -> {output_dir}/")
+    print(f"  Train: {len(train_coco.images)} images, {len(train_coco.annotations)} annotations")
+    print(f"  Val:   {len(val_coco.images)} images, {len(val_coco.annotations)} annotations")
+
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = _build_parser()
@@ -650,6 +794,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_lint(args)
     if args.command == "filter":
         return _cmd_filter(args)
+    if args.command == "split":
+        return _cmd_split(args)
 
     parser.print_help()
     return 1  # pragma: no cover

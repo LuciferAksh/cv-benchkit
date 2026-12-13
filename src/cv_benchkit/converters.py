@@ -575,6 +575,187 @@ def yolo_to_coco(
     return COCODataset(images=images, annotations=annotations, categories=categories)
 
 
+def kitti_to_coco(
+    label_dir: Path | str,
+    image_sizes: dict[str, tuple[int, int]],
+    category_names: Sequence[str] | None = None,
+) -> COCODataset:
+    """Convert KITTI 2D detection labels to a COCO dataset object.
+
+    Parameters
+    ----------
+    label_dir : Path | str
+        Directory containing ``.txt`` KITTI label files.
+    image_sizes : dict[str, tuple[int, int]]
+        Mapping of image stem ``(e.g. \"000001\")`` → ``(width, height)``.
+    category_names : Sequence[str] | None, default None
+        Ordered list of category names (index = class id). If ``None``, category
+        names are discovered from the label files alphabetically.
+
+    Returns
+    -------
+    COCODataset
+        Validated COCO dataset.
+    """
+    label_dir = Path(label_dir)
+    if not category_names:
+        # Discover category names from label files
+        all_types: set[str] = set()
+        for txt_path in sorted(label_dir.glob("*.txt")):
+            for line in txt_path.read_text(encoding="utf-8").strip().splitlines():
+                if not line.strip():
+                    continue
+                parts = line.strip().split()
+                if len(parts) < 8:
+                    continue
+                all_types.add(parts[0])
+        category_names = sorted(all_types) if all_types else []
+    if not category_names:
+        raise ValueError("category_names must not be empty after discovering from labels")
+
+    name_to_id = {name: i for i, name in enumerate(category_names)}
+    categories = [COCOCategory(id=i, name=name) for i, name in enumerate(category_names)]
+
+    if not image_sizes:
+        raise ValueError("image_sizes must not be empty")
+
+    images: list[COCOImage] = []
+    annotations: list[COCOAnnotation] = []
+    ann_id = 1
+
+    for img_id, (stem, (w, h)) in enumerate(sorted(image_sizes.items()), start=1):
+        if w <= 0 or h <= 0:
+            msg = f"Image {stem!r} must have positive width and height"
+            raise ValueError(msg)
+        images.append(COCOImage(id=img_id, file_name=f"{stem}.jpg", width=w, height=h))
+        txt_path = label_dir / f"{stem}.txt"
+        if not txt_path.exists():
+            continue
+        for line in txt_path.read_text(encoding="utf-8").strip().splitlines():
+            if not line.strip():
+                continue
+            parts = line.strip().split()
+            if len(parts) < 8:
+                continue
+            box_type = parts[0]
+            # truncated = float(parts[1])  # optional, not used in COCO
+            # occluded = int(parts[2])       # optional
+            # alpha = float(parts[3])        # optional
+            bbox_left = float(parts[4])
+            bbox_top = float(parts[5])
+            bbox_right = float(parts[6])
+            bbox_bottom = float(parts[7])
+
+            if bbox_left < 0 or bbox_top < 0 or bbox_right < 0 or bbox_bottom < 0:
+                msg = "KITTI 2D bounding box coordinates must be non-negative"
+                raise ValueError(msg)
+
+            if box_type == "DontCare":
+                category_id = name_to_id.get(box_type, 0)
+                iscrowd = 1
+            elif box_type not in name_to_id:
+                # Unknown category (not DontCare): skip
+                continue
+            else:
+                category_id = name_to_id[box_type]
+                iscrowd = 0
+
+            # Convert xyxy to xywh
+            left = bbox_left
+            top = bbox_top
+            width = bbox_right - bbox_left
+            height = bbox_bottom - bbox_top
+
+            if width <= 0 or height <= 0:
+                continue
+
+            area = width * height
+
+            annotations.append(
+                COCOAnnotation(
+                    id=ann_id,
+                    image_id=img_id,
+                    category_id=category_id if box_type in name_to_id else 0,
+                    bbox=[left, top, width, height],
+                    area=area,
+                    iscrowd=iscrowd,
+                )
+            )
+            ann_id += 1
+
+    return COCODataset(images=images, annotations=annotations, categories=categories)
+
+
+def coco_to_kitti(
+    coco: COCODataset,
+    output_dir: Path | str,
+    default_occluded: int = 0,
+    default_truncated: float = 0.0,
+) -> list[Path]:
+    """Convert a COCO dataset to KITTI 2D detection labels.
+
+    Parameters
+    ----------
+    coco : COCODataset
+        Validated COCO dataset.
+    output_dir : Path | str
+        Directory for output ``.txt`` files (one per image).
+    default_occluded : int, default 0
+        Default occluded flag (0-3).
+    default_truncated : float, default 0.0
+        Default truncated flag [0.0, 1.0].
+
+    Returns
+    -------
+    list[Path]
+        Paths of the written label files.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    cat_lookup: dict[int, str] = {c.id: c.name for c in coco.categories}
+    anns_by_image: dict[int, list[COCOAnnotation]] = {}
+    for ann in coco.annotations:
+        anns_by_image.setdefault(ann.image_id, []).append(ann)
+
+    written: list[Path] = []
+    for img in coco.images:
+        stem = Path(img.file_name).stem
+        txt_path = output_dir / f"{stem}.txt"
+        lines: list[str] = []
+        for ann in anns_by_image.get(img.id, []):
+            cls_name = cat_lookup.get(ann.category_id, "DontCare")
+            x, y, w, h = ann.bbox
+            # COCO xywh → KITTI xyxy
+            x_min = x
+            y_min = y
+            x_max = x + w
+            y_max = y + h
+
+            # 3D attributes default to 0.0
+            truncated = default_truncated
+            occluded = default_occluded
+            alpha = 0.0
+            height_3d = 0.0
+            width_3d = 0.0
+            length_3d = 0.0
+            loc_x = 0.0
+            loc_y = 0.0
+            loc_z = 0.0
+            rot_y = 0.0
+
+            line = (
+                f"{cls_name} {truncated:.6f} {occluded} {alpha:.6f} "
+                f"{x_min:.6f} {y_min:.6f} {x_max:.6f} {y_max:.6f} "
+                f"{height_3d:.6f} {width_3d:.6f} {length_3d:.6f} "
+                f"{loc_x:.6f} {loc_y:.6f} {loc_z:.6f} {rot_y:.6f}"
+            )
+            lines.append(line)
+        txt_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        written.append(txt_path)
+    return written
+
+
 def cvat_to_coco(
     xml_content_or_path: str | Path,
     category_names: Sequence[str] | None = None,

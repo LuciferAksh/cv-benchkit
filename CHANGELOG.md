@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-14
+
+### Added
+- **KITTI 2D Object Detection Converters (`kitti_to_coco`, `coco_to_kitti`)**: Added bidirectional KITTI 2D label conversion with 15-field formatting/parsing, optional image dimensions (`image_width`/`image_height` or `image_sizes`), truncated/occluded attribute preservation, explicit `DontCare` handling, and top-level exports in `cv_benchkit` ([#105](https://github.com/udayraj1238/cv-benchkit/pull/105) by [@flaviomartil](https://github.com/flaviomartil)).
+- **COCO Dataset Split CLI (`cv-benchkit split`)**: Added `cv-benchkit split` (`--ratio`, `--seed`, `--output-train`, `--output-val`) to split COCO datasets into deterministic train/validation subsets while preserving category definitions, unannotated images, and annotation links ([#106](https://github.com/udayraj1238/cv-benchkit/pull/106) by [@flaviomartil](https://github.com/flaviomartil)).
+
+### Documentation
+- **`cv-benchkit lint` CLI Reference**: Documented `cv-benchkit lint` options (`--strict`, `--json`), checks, examples, and exit codes in `docs/cli_reference.md` ([#102](https://github.com/udayraj1238/cv-benchkit/pull/102) by [@hyinorbit-code](https://github.com/hyinorbit-code)).
+- **Converter & Metric Docstrings**: Expanded `compute_giou` documentation with enclosing-box and penalty definitions, degenerate branch behavior, `[-1, 1]` range, and runnable doctests ([#103](https://github.com/udayraj1238/cv-benchkit/pull/103) by [@AmmarBasha2011](https://github.com/AmmarBasha2011)), and documented `cxcywh_to_xyxy` equations, `float64` casting, 1-D/empty behavior, `ValueError` guards, and doctests ([#104](https://github.com/udayraj1238/cv-benchkit/pull/104) by [@AmmarBasha2011](https://github.com/AmmarBasha2011)).
+
 ## [0.2.5] - 2026-12-04
 
 ### Added
